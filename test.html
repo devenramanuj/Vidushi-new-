@@ -133,6 +133,8 @@
         .emotion-sad { background: rgba(65,105,225,0.2); color: #6495ED; border: 1px solid rgba(65,105,225,0.5); }
         .emotion-angry { background: rgba(255,69,0,0.2); color: #FF4500; border: 1px solid rgba(255,69,0,0.5); }
         .emotion-excited { background: rgba(0,255,255,0.2); color: #00ffff; border: 1px solid rgba(0,255,255,0.5); }
+        .emotion-grateful { background: rgba(0,255,127,0.2); color: #00ff7f; border: 1px solid rgba(0,255,127,0.5); }
+        .emotion-calm { background: rgba(135,206,250,0.2); color: #87cefa; border: 1px solid rgba(135,206,250,0.5); }
         .emotion-neutral { background: rgba(255,255,255,0.1); color: #ccc; border: 1px solid rgba(255,255,255,0.2); }
 
         @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.06); } 100% { transform: scale(1); } }
@@ -257,7 +259,12 @@
                 <option value="angry">ઝઘડાળુ (Angry Mode)</option>
             </select>
 
-            <div class="section-title">AI & Voice Settings</div>
+            <div class="section-title">અવાજ સેટિંગ્સ (Natural Voice)</div>
+            <label class="checkbox-container"><span>ભાવનાત્મક અવાજ (Emotional Voice)</span><input type="checkbox" id="emotionalVoiceCheck" checked></label>
+            <label class="checkbox-container"><span>કુદરતી લહેકો (Natural Intonation)</span><input type="checkbox" id="naturalVoiceCheck" checked></label>
+            <input type="password" id="elevenLabsKeyInput" placeholder="ElevenLabs API Key (Optional)">
+
+            <div class="section-title">AI Provider & API Keys</div>
             <select id="providerSelect" onchange="window.toggleProviderSettings()">
                 <option value="gemini">Google Gemini (Streaming)</option>
                 <option value="groq">Groq (Llama)</option>
@@ -278,9 +285,6 @@
                 </select>
                 <input type="password" id="groqKeyInput" placeholder="Groq API Key (gsk_...)">
             </div>
-
-            <div class="section-title">ElevenLabs Natural Voice (Optional)</div>
-            <input type="password" id="elevenLabsKeyInput" placeholder="ElevenLabs API Key (ખાલી રાખશો તો સિસ્ટમ અવાજ વાપરશે)">
             
             <div class="section-title">Firebase API Key</div>
             <input type="password" id="firebaseApiKeyInput" placeholder="AIzaSy...">
@@ -372,21 +376,24 @@
         // App State & Settings
         let aiProvider = localStorage.getItem('vidushi_provider') || 'gemini';
         let geminiKeys = localStorage.getItem('vidushi_gemini_key') || '';
-        let currentKeyIndex = 0; // Auto-rotation index
+        let currentKeyIndex = 0;
         let groqKey = localStorage.getItem('vidushi_groq_key') || '';
         let elevenLabsKey = localStorage.getItem('vidushi_elevenlabs_key') || '';
         let geminiModel = localStorage.getItem('vidushi_gemini_model') || "gemini-2.5-flash"; 
         let groqModel = localStorage.getItem('vidushi_groq_model') || "llama-3.3-70b-versatile";
         let continuousMode = localStorage.getItem('vidushi_continuous') === 'true';
         let silentMode = localStorage.getItem('vidushi_silent') === 'true';
+        let emotionalVoiceEnabled = localStorage.getItem('vidushi_emotional_voice') !== 'false';
+        let naturalVoiceEnabled = localStorage.getItem('vidushi_natural_voice') !== 'false';
         let currentMood = localStorage.getItem('vidushi_mood') || 'normal'; 
         let userName = localStorage.getItem('vidushi_username') || "દેવેન્દ્રભાઈ";
         let firebaseApiKey = localStorage.getItem('vidushi_firebase_apiKey') || '';
 
-        window.ragChunks = []; // Chunked RAG storage
+        window.ragChunks = [];
         window.permanentMemories = [];
         window.chatHistory = [];
         let notes = [], expenses = [], contacts = [];
+        let liveVisionInterval = null, liveVisionStream = null;
 
         // Initialize Firebase & Auth
         try {
@@ -504,7 +511,6 @@
             const keys = geminiKeys.split(',').map(k => k.trim()).filter(k => k);
             if (keys.length > 1) {
                 currentKeyIndex = (currentKeyIndex + 1) % keys.length;
-                console.log("Switched to Gemini API Key index:", currentKeyIndex);
                 return true;
             }
             return false;
@@ -553,26 +559,47 @@
             const text = input.value.trim();
             if (!text) return;
             input.value = '';
+            updateSubtitle("તમે: " + text, false);
             window.processCommand(text);
         };
 
-        // ====== EMOTIONAL INTELLIGENCE ======
+        // ====== EMOTIONAL INTELLIGENCE SYSTEM ======
         class EmotionalIntelligence {
             constructor() {
                 this.eqScore = parseInt(localStorage.getItem('vidushi_eq_score') || '70');
                 this.keywords = {
-                    happy: ['ખુશ', 'સારું', 'મજા', 'હસવું', 'આનંદ', 'પ્રેમ', 'આભાર', 'વાહ', 'અદ્ભુત'],
-                    sad: ['દુઃખ', 'રડવું', 'ઉદાસ', 'ચિંતા', 'તણાવ', 'પીડા', 'નિરાશ'],
-                    angry: ['ગુસ્સો', 'ક્રોધ', 'ખીજ', 'રોષ', 'નારાજ', 'ગુસ્સે'],
-                    excited: ['ઉત્સાહ', 'ઉત્તેજના', 'ઉમંગ', 'આતુર']
+                    happy: ['ખુશ', 'સારું', 'મજા', 'હસવું', 'આનંદ', 'પ્રેમ', 'આભાર', 'વાહ', 'અદ્ભુત', 'સુંદર', 'સુખ'],
+                    sad: ['દુઃખ', 'રડવું', 'ઉદાસ', 'ચિંતા', 'તણાવ', 'પીડા', 'નિરાશ', 'હતાશ'],
+                    angry: ['ગુસ્સો', 'ક્રોધ', 'ખીજ', 'રોષ', 'નારાજ', 'ગુસ્સે', 'ચીઢ'],
+                    excited: ['ઉત્સાહ', 'ઉત્તેજના', 'ઉમંગ', 'આતુર', 'ઉત્સુક'],
+                    grateful: ['આભાર', 'કૃતજ્ઞ', 'ધન્યવાદ', 'શુક્રિયા'],
+                    calm: ['શાંત', 'સ્થિર', 'ધીરજ', 'શાંતિ']
                 };
             }
             detect(text) {
+                if (!text || text.trim().length < 2) return 'neutral';
+                let scores = { happy: 0, sad: 0, angry: 0, excited: 0, grateful: 0, calm: 0, neutral: 1 };
                 const lower = text.toLowerCase();
                 for (const [emo, words] of Object.entries(this.keywords)) {
-                    if (words.some(w => lower.includes(w))) return emo;
+                    words.forEach(w => { if (lower.includes(w)) scores[emo] += 2; });
                 }
-                return 'neutral';
+                if ((text.match(/!/g) || []).length >= 2) scores.excited += 3;
+                if (text.includes('...')) scores.sad += 2;
+                
+                let dominant = 'neutral', max = 0;
+                for (const [emo, sc] of Object.entries(scores)) {
+                    if (sc > max) { max = sc; dominant = emo; }
+                }
+                this.updateUI(dominant);
+                return dominant;
+            }
+            updateUI(emotion) {
+                const panel = document.getElementById('emotion-panel');
+                const txt = document.getElementById('current-emotion');
+                const names = { happy: 'ખુશ', sad: 'દુઃખી', angry: 'ગુસ્સે', excited: 'ઉત્સાહિત', grateful: 'કૃતજ્ઞ', calm: 'શાંત', neutral: 'સામાન્ય' };
+                txt.innerText = names[emotion] || 'સામાન્ય';
+                txt.className = 'emotion-indicator emotion-' + emotion;
+                panel.style.display = 'block';
             }
             getVideo(emo) {
                 if (currentMood === 'angry' || emo === 'angry') return 'angry';
@@ -582,7 +609,61 @@
         }
         window.emotionalAI = new EmotionalIntelligence();
 
-        // ====== AUDIO QUEUE & NATURAL VOICE (ELEVENLABS + WEB SPEECH FALLBACK) ======
+        // ====== RESTORED & UPGRADED NATURAL VOICE SYSTEM ======
+        class NaturalVoiceSystem {
+            constructor() {
+                this.voices = [];
+                this.gujaratiVoice = null;
+                this.loadVoices();
+            }
+
+            loadVoices() {
+                const fetchVoices = () => {
+                    this.voices = window.speechSynthesis.getVoices();
+                    this.gujaratiVoice = this.voices.find(v => v.lang === 'gu-IN') ||
+                                        this.voices.find(v => v.lang.startsWith('hi-')) ||
+                                        (this.voices.length > 0 ? this.voices[0] : null);
+                };
+                fetchVoices();
+                if (window.speechSynthesis.onvoiceschanged !== undefined) {
+                    window.speechSynthesis.onvoiceschanged = fetchVoices;
+                }
+            }
+
+            getEmotionSpeechSettings(emotion) {
+                if (!emotionalVoiceEnabled) {
+                    return { rate: 1.0, pitch: 1.0, volume: 1.0, pauseLength: 300 };
+                }
+                const settings = {
+                    happy:    { rate: 1.15, pitch: 1.22, volume: 1.0,  pauseLength: 300 },
+                    sad:      { rate: 0.88, pitch: 0.88, volume: 0.88, pauseLength: 550 },
+                    angry:    { rate: 1.12, pitch: 1.08, volume: 1.0,  pauseLength: 200 },
+                    excited:  { rate: 1.24, pitch: 1.30, volume: 1.0,  pauseLength: 220 },
+                    grateful: { rate: 1.04, pitch: 1.15, volume: 1.0,  pauseLength: 380 },
+                    calm:     { rate: 0.94, pitch: 1.02, volume: 0.92, pauseLength: 450 },
+                    neutral:  { rate: 1.02, pitch: 1.06, volume: 1.0,  pauseLength: 320 }
+                };
+                
+                const base = settings[emotion] || settings.neutral;
+                if (!naturalVoiceEnabled) {
+                    return { rate: base.rate, pitch: base.pitch, volume: base.volume, pauseLength: base.pauseLength };
+                }
+                
+                // Human-like subtle intonation variation
+                const rateVar = 0.94 + Math.random() * 0.12;
+                const pitchVar = 0.96 + Math.random() * 0.08;
+                
+                return {
+                    rate: +(base.rate * rateVar).toFixed(2),
+                    pitch: +(base.pitch * pitchVar).toFixed(2),
+                    volume: base.volume,
+                    pauseLength: base.pauseLength * (0.85 + Math.random() * 0.3)
+                };
+            }
+        }
+        window.naturalVoice = new NaturalVoiceSystem();
+
+        // ====== AUDIO QUEUE WITH NATURAL EMOTION & PAUSES ======
         let speechQueue = [];
         let isSpeakingQueue = false;
         let currentAudioObj = null;
@@ -593,10 +674,16 @@
                        .replace(/\s{2,}/g, ' ').trim();
         }
 
-        window.enqueueSpeech = (sentence, emotion = 'neutral') => {
-            const clean = cleanTextForTTS(sentence);
+        window.enqueueSpeech = (textChunk, emotion = 'neutral') => {
+            const clean = cleanTextForTTS(textChunk);
             if (!clean || silentMode) return;
-            speechQueue.push({ text: clean, emotion });
+            
+            const sentences = clean.split(/(?<=[.!?।])\s+/).filter(s => s.trim());
+            sentences.forEach(sentence => {
+                const detectedEmo = emotion === 'neutral' ? window.emotionalAI.detect(sentence) : emotion;
+                speechQueue.push({ text: sentence.trim(), emotion: detectedEmo });
+            });
+
             if (!isSpeakingQueue) processSpeechQueue();
         };
 
@@ -613,26 +700,34 @@
 
             isSpeakingQueue = true;
             const item = speechQueue.shift();
+            const voiceSettings = window.naturalVoice.getEmotionSpeechSettings(item.emotion);
+            
             playVideo(window.emotionalAI.getVideo(item.emotion));
             document.getElementById('status-text').innerText = "બોલું છું...";
 
+            // 1. ElevenLabs Natural Voice (if API key provided)
             if (elevenLabsKey) {
                 try {
-                    // ElevenLabs Multilingual v2 API (Supports Gujarati naturally)
                     const res = await fetch("https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM/stream", {
                         method: "POST",
                         headers: { "xi-api-key": elevenLabsKey, "Content-Type": "application/json" },
                         body: JSON.stringify({
                             text: item.text,
                             model_id: "eleven_multilingual_v2",
-                            voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+                            voice_settings: { 
+                                stability: item.emotion === 'excited' ? 0.35 : 0.55, 
+                                similarity_boost: 0.78 
+                            }
                         })
                     });
                     if (res.ok) {
                         const blob = await res.blob();
                         const url = URL.createObjectURL(blob);
                         currentAudioObj = new Audio(url);
-                        currentAudioObj.onended = () => { URL.revokeObjectURL(url); processSpeechQueue(); };
+                        currentAudioObj.onended = () => { 
+                            URL.revokeObjectURL(url); 
+                            setTimeout(processSpeechQueue, voiceSettings.pauseLength); 
+                        };
                         currentAudioObj.onerror = () => processSpeechQueue();
                         await currentAudioObj.play();
                         return;
@@ -640,15 +735,22 @@
                 } catch (e) { console.warn("ElevenLabs fallback to WebSpeech"); }
             }
 
-            // Fallback: Browser SpeechSynthesis
+            // 2. Web Speech API with Natural Pitch, Intonation & Pauses
             const utterance = new SpeechSynthesisUtterance(item.text);
             utterance.lang = 'gu-IN';
-            const voices = window.speechSynthesis.getVoices();
-            const guVoice = voices.find(v => v.lang === 'gu-IN') || voices.find(v => v.lang.startsWith('hi-'));
-            if (guVoice) utterance.voice = guVoice;
-            utterance.rate = item.emotion === 'excited' ? 1.15 : (item.emotion === 'sad' ? 0.9 : 1.02);
-            utterance.onend = () => processSpeechQueue();
+            if (window.naturalVoice.gujaratiVoice) {
+                utterance.voice = window.naturalVoice.gujaratiVoice;
+            }
+            
+            utterance.rate = voiceSettings.rate;
+            utterance.pitch = voiceSettings.pitch;
+            utterance.volume = voiceSettings.volume;
+
+            utterance.onend = () => {
+                setTimeout(processSpeechQueue, voiceSettings.pauseLength);
+            };
             utterance.onerror = () => processSpeechQueue();
+            
             window.speechSynthesis.speak(utterance);
         }
 
@@ -673,7 +775,7 @@
             }));
             contents.push({ role: "user", parts: [{ text: systemPrompt }] });
 
-            updateSubtitle("", false); // Clear subtitle box for streaming
+            updateSubtitle("", false);
 
             try {
                 const response = await fetch(
@@ -714,8 +816,7 @@
                                     sentenceBuffer += textPart;
                                     updateSubtitle(textPart, true);
 
-                                    // Speak sentence by sentence as it streams
-                                    if (/[.!?।\n]/.test(sentenceBuffer) && sentenceBuffer.trim().length > 12) {
+                                    if (/[.!?।\n]/.test(sentenceBuffer) && sentenceBuffer.trim().length > 10) {
                                         window.enqueueSpeech(sentenceBuffer, userEmotion);
                                         sentenceBuffer = "";
                                     }
@@ -739,7 +840,34 @@
             }
         };
 
-        // ====== IMAGE GENERATION (IMAGEN 3 / GEMINI) ======
+        // ====== GROQ SUPPORT ======
+        window.askGroqText = async (userText, userEmotion = 'neutral') => {
+            if (!groqKey) { window.speak("Groq API Key નથી.", false, 'sad'); return; }
+            const systemPrompt = buildSystemPrompt(userText, userEmotion);
+            try {
+                const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                    method: "POST",
+                    headers: { "Authorization": "Bearer " + groqKey, "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        model: groqModel,
+                        messages: [
+                            { role: "system", content: systemPrompt },
+                            ...window.chatHistory.slice(-6).map(m => ({ role: m.role, content: m.content })),
+                            { role: "user", content: userText }
+                        ]
+                    })
+                });
+                const data = await res.json();
+                const reply = data.choices?.[0]?.message?.content;
+                if (reply) {
+                    window.chatHistory.push({ role: "user", content: userText });
+                    window.chatHistory.push({ role: "assistant", content: reply });
+                    window.speak(reply, false, userEmotion);
+                }
+            } catch (e) { window.speak("Groq કનેક્શન ભૂલ.", false, 'sad'); }
+        };
+
+        // ====== IMAGE GENERATION (IMAGEN 3) ======
         window.generateMagicImage = async (promptText) => {
             const apiKey = getActiveGeminiKey();
             if (!apiKey) { window.speak("API Key નથી.", false, 'sad'); return; }
@@ -785,7 +913,7 @@
             }
         };
 
-        // ====== SMART RAG CHUNKING (RELEVANT CONTEXT ONLY) ======
+        // ====== SMART RAG CHUNKING ======
         function getRelevantRAGContext(query) {
             if (!window.ragChunks || window.ragChunks.length === 0) return "";
             const words = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
@@ -801,8 +929,8 @@
             return scored.slice(0, 4).map(s => s.chunk).join("\n---\n");
         }
 
-        window.handleRAGUpload = async function(input) {
-            const file = input.files[0];
+        document.getElementById('docLoader').addEventListener('change', async function() {
+            const file = this.files[0];
             if (!file) return;
             document.getElementById('status-text').innerText = "દસ્તાવેજ વાંચું છું...";
             playVideo('thinking');
@@ -820,7 +948,6 @@
                     fullText = await file.text();
                 }
 
-                // Split into 1500-char chunks for fast, low-token retrieval
                 window.ragChunks = [];
                 for (let i = 0; i < fullText.length; i += 1500) {
                     window.ragChunks.push(fullText.substring(i, i + 1500));
@@ -831,8 +958,8 @@
             } catch (err) {
                 window.speak("ફાઈલ વાંચવામાં ભૂલ થઈ.", false, 'sad');
             }
-            input.value = '';
-        };
+            this.value = '';
+        });
 
         // ====== 3D VANSHAVALI RENDERER ======
         window.open3DVanshavali = () => {
@@ -864,7 +991,7 @@
             const elem = document.getElementById('graph-container');
             elem.innerHTML = '';
             if (window.ForceGraph3D) {
-                const Graph = ForceGraph3D()(elem)
+                ForceGraph3D()(elem)
                     .graphData({ nodes, links })
                     .nodeLabel(node => `${node.name} (${node.info})`)
                     .nodeColor(node => node.color)
@@ -876,7 +1003,7 @@
         };
         window.close3DVanshavali = () => { document.getElementById('vanshavali-3d-modal').style.display = 'none'; };
 
-        // ====== VISION / SMART LENS (USING GEMINI 2.5 FLASH) ======
+        // ====== VISION / SMART LENS ======
         const visionPrompts = {
             'history': 'Analyze this ancient script/inscription. 1. Identify script. 2. Transliterate to Gujarati. 3. Translate meaning in Gujarati.',
             'math': 'Solve this math problem step-by-step and explain clearly in Gujarati.',
@@ -899,6 +1026,26 @@
         window.useArcheologyCamera = async () => {
             document.getElementById('archeology-selector').style.display = 'none';
             await window.captureAndAnalyze("environment");
+        };
+
+        window.startLiveVision = async () => {
+            document.getElementById('archeology-selector').style.display = 'none';
+            document.getElementById('live-vision-overlay').style.display = 'block';
+            try {
+                liveVisionStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+                const vid = document.getElementById('selfie-video');
+                vid.srcObject = liveVisionStream;
+                vid.style.display = 'block';
+                window.speak("લાઈવ વિઝન ચાલુ થયું.", false, 'excited');
+                liveVisionInterval = setInterval(async () => {
+                    if (isSpeakingQueue) return;
+                    const c = document.createElement('canvas');
+                    c.width = vid.videoWidth || 640; c.height = vid.videoHeight || 480;
+                    c.getContext('2d').drawImage(vid, 0, 0);
+                    const b64 = c.toDataURL('image/jpeg').split(',')[1];
+                    await analyzeImageWithGemini(b64, 'image/jpeg', currentVisionPrompt, true);
+                }, 10000);
+            } catch (e) { window.speak("કેમેરો ઉપલબ્ધ નથી.", false, 'sad'); }
         };
 
         document.getElementById('galleryLoader').addEventListener('change', function() {
@@ -933,11 +1080,13 @@
             } catch (e) { window.speak("કેમેરો ઉપલબ્ધ નથી.", false, 'sad'); }
         };
 
-        async function analyzeImageWithGemini(base64Data, mimeType, prompt) {
+        async function analyzeImageWithGemini(base64Data, mimeType, prompt, isLive = false) {
             const apiKey = getActiveGeminiKey();
             if (!apiKey) { window.speak("API Key નથી.", false, 'sad'); return; }
-            playVideo('thinking');
-            document.getElementById('status-text').innerText = "ફોટો તપાસું છું...";
+            if (!isLive) {
+                playVideo('thinking');
+                document.getElementById('status-text').innerText = "ફોટો તપાસું છું...";
+            }
             try {
                 const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${apiKey}`, {
                     method: 'POST',
@@ -949,11 +1098,13 @@
                 const data = await res.json();
                 const reply = data.candidates?.[0]?.content?.parts?.[0]?.text;
                 if (reply) {
-                    document.getElementById('report-content-area').value = reply;
-                    document.getElementById('report-modal').style.display = 'flex';
+                    if (!isLive) {
+                        document.getElementById('report-content-area').value = reply;
+                        document.getElementById('report-modal').style.display = 'flex';
+                    }
                     window.speak(reply, false, 'happy');
                 }
-            } catch (e) { window.speak("વિશ્લેષણમાં ભૂલ થઈ.", false, 'sad'); }
+            } catch (e) { if (!isLive) window.speak("વિશ્લેષણમાં ભૂલ થઈ.", false, 'sad'); }
         }
 
         // ====== COMMAND ROUTER ======
@@ -990,7 +1141,13 @@
 
             playVideo('thinking');
             document.getElementById('status-text').innerText = "વિચારું છું...";
-            await window.askGeminiStream(text, emotion);
+            const respEmotion = (emotion === 'sad' || emotion === 'angry') ? 'calm' : emotion;
+            
+            if (aiProvider === 'gemini') {
+                await window.askGeminiStream(text, respEmotion);
+            } else {
+                await window.askGroqText(text, respEmotion);
+            }
         };
 
         // ====== CRUD & UTILITIES ======
@@ -998,7 +1155,7 @@
         window.addNote = async (t) => { if(db && t) { await addDoc(getCol("notes"), { text: t, timestamp: Date.now() }); window.speak("ડાયરીમાં નોંધ્યું.", false, 'happy'); } };
         window.renderNotes = () => { document.getElementById('notes-list').innerHTML = notes.map(n => `<div class="list-item"><span>${n.text}</span><span style="color:red;cursor:pointer" onclick="window.deleteNote('${n.id}')">X</span></div>`).join(''); };
         window.deleteNote = async (id) => { if(db) await deleteDoc(doc(getCol("notes"), id)); };
-        window.speakNotes = () => window.speak(notes.map(n => n.text).join(". "));
+        window.speakNotes = () => window.speak(notes.map(n => n.text).join(". "), false, 'calm');
 
         window.addExpense = async (t) => {
             const amt = t.match(/\d+/);
@@ -1024,29 +1181,34 @@
         window.makeCall = (t) => {
             const name = t.replace(/કોલ કર|ફોન કર|ને|કર/g, "").trim();
             const c = contacts.find(x => x.name.toLowerCase().includes(name.toLowerCase()));
-            if (c) { window.speak(`${c.name} ને કોલ જોડું છું.`); setTimeout(() => window.open("tel:" + c.number, '_self'), 1200); }
-            else window.speak("આ નામ સંપર્કમાં નથી.");
+            if (c) { window.speak(`${c.name} ને કોલ જોડું છું.`, false, 'excited'); setTimeout(() => window.open("tel:" + c.number, '_self'), 1200); }
+            else window.speak("આ નામ સંપર્કમાં નથી.", false, 'sad');
         };
         window.sendMessage = (t) => {
             const name = t.replace(/મેસેજ કર|વોટ્સએપ કર|ને|કર/g, "").trim();
             const c = contacts.find(x => x.name.toLowerCase().includes(name.toLowerCase()));
-            if (c) { window.speak(`${c.name} માટે વોટ્સએપ ખોલું છું.`); setTimeout(() => window.open("https://wa.me/91" + c.number, '_blank'), 1200); }
-            else window.speak("આ નામ સંપર્કમાં નથી.");
+            if (c) { window.speak(`${c.name} માટે વોટ્સએપ ખોલું છું.`, false, 'excited'); setTimeout(() => window.open("https://wa.me/91" + c.number, '_blank'), 1200); }
+            else window.speak("આ નામ સંપર્કમાં નથી.", false, 'sad');
         };
-        window.playMusic = (q) => { window.speak("વગાડું છું " + q); setTimeout(() => window.open("https://music.youtube.com/search?q=" + encodeURIComponent(q), "_blank"), 1500); };
+        window.playMusic = (q) => { window.speak("વગાડું છું " + q, false, 'excited'); setTimeout(() => window.open("https://music.youtube.com/search?q=" + encodeURIComponent(q), "_blank"), 1500); };
 
         // Settings & Modals
         window.openSettings = () => {
             document.getElementById('settings-modal').style.display = 'flex';
             document.getElementById('userNameInput').value = userName;
+            document.getElementById('providerSelect').value = aiProvider;
             document.getElementById('geminiKeyInput').value = geminiKeys;
             document.getElementById('geminiModelSelect').value = geminiModel;
             document.getElementById('groqKeyInput').value = groqKey;
+            document.getElementById('groqModelSelect').value = groqModel;
             document.getElementById('elevenLabsKeyInput').value = elevenLabsKey;
             document.getElementById('continuousModeCheck').checked = continuousMode;
             document.getElementById('silentModeCheck').checked = silentMode;
+            document.getElementById('emotionalVoiceCheck').checked = emotionalVoiceEnabled;
+            document.getElementById('naturalVoiceCheck').checked = naturalVoiceEnabled;
             document.getElementById('moodSelect').value = currentMood;
             document.getElementById('firebaseApiKeyInput').value = firebaseApiKey;
+            window.toggleProviderSettings();
         };
         window.toggleProviderSettings = () => {
             const p = document.getElementById('providerSelect').value;
@@ -1055,22 +1217,30 @@
         };
         window.saveSettings = async () => {
             userName = document.getElementById('userNameInput').value.trim() || "દેવેન્દ્રભાઈ";
+            aiProvider = document.getElementById('providerSelect').value;
             geminiKeys = document.getElementById('geminiKeyInput').value.trim();
             geminiModel = document.getElementById('geminiModelSelect').value;
             groqKey = document.getElementById('groqKeyInput').value.trim();
+            groqModel = document.getElementById('groqModelSelect').value;
             elevenLabsKey = document.getElementById('elevenLabsKeyInput').value.trim();
             continuousMode = document.getElementById('continuousModeCheck').checked;
             silentMode = document.getElementById('silentModeCheck').checked;
+            emotionalVoiceEnabled = document.getElementById('emotionalVoiceCheck').checked;
+            naturalVoiceEnabled = document.getElementById('naturalVoiceCheck').checked;
             currentMood = document.getElementById('moodSelect').value;
             firebaseApiKey = document.getElementById('firebaseApiKeyInput').value.trim();
 
             localStorage.setItem('vidushi_username', userName);
+            localStorage.setItem('vidushi_provider', aiProvider);
             localStorage.setItem('vidushi_gemini_key', geminiKeys);
             localStorage.setItem('vidushi_gemini_model', geminiModel);
             localStorage.setItem('vidushi_groq_key', groqKey);
+            localStorage.setItem('vidushi_groq_model', groqModel);
             localStorage.setItem('vidushi_elevenlabs_key', elevenLabsKey);
             localStorage.setItem('vidushi_continuous', continuousMode);
             localStorage.setItem('vidushi_silent', silentMode);
+            localStorage.setItem('vidushi_emotional_voice', emotionalVoiceEnabled);
+            localStorage.setItem('vidushi_natural_voice', naturalVoiceEnabled);
             localStorage.setItem('vidushi_mood', currentMood);
             localStorage.setItem('vidushi_firebase_apiKey', firebaseApiKey);
 
@@ -1118,12 +1288,16 @@
         }
 
         window.startConversation = () => {
-            window.stopConversation(); // Interrupt any ongoing speech immediately
+            window.stopConversation();
             try { window.recognition.start(); } catch(e) {}
         };
 
         window.stopConversation = () => {
             if (window.recognition) try { window.recognition.stop(); } catch(e) {}
+            if (liveVisionInterval) { clearInterval(liveVisionInterval); liveVisionInterval = null; }
+            if (liveVisionStream) { liveVisionStream.getTracks().forEach(t => t.stop()); liveVisionStream = null; }
+            document.getElementById('selfie-video').style.display = 'none';
+            document.getElementById('live-vision-overlay').style.display = 'none';
             window.speechSynthesis.cancel();
             if (currentAudioObj) { currentAudioObj.pause(); currentAudioObj = null; }
             speechQueue = [];
@@ -1134,8 +1308,9 @@
 
         window.onload = () => {
             playVideo('smiling');
+            window.naturalVoice.loadVoices();
             setTimeout(() => {
-                if (!silentMode) window.speak(`જય શ્રી કૃષ્ણ ${userName}! વિદુષી 2.0 હવે નવા અવતારમાં તૈયાર છે.`, false, 'happy');
+                if (!silentMode) window.speak(`જય શ્રી કૃષ્ણ ${userName}! વિદુષી 2.0 હવે પહેલાં જેવા જ કુદરતી અને ભાવનાત્મક અવાજ સાથે તૈયાર છે.`, false, 'happy');
             }, 800);
         };
     </script>
